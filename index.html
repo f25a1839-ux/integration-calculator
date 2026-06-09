@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simple Integration Calculator</title>
+    
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/mathquill/0.10.1/mathquill.css" />
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.6.0/jquery.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mathquill/0.10.1/mathquill.min.js"></script>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/11.8.0/math.js"></script>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/3.5.17/d3.min.js"></script>
+    <script src="https://unpkg.com/function-plot@1.22.8/dist/function-plot.js"></script>
+
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            margin: 0;
+            padding: 0;
+            display: flex;
+            height: 100vh;
+            background-color: #f5f5f5;
+        }
+
+        /* Sidebar Control Panel */
+        #sidebar {
+            width: 380px;
+            background: white;
+            box-shadow: 2px 0 10px rgba(0,0,0,0.1);
+            display: flex;
+            flex-direction: column;
+            padding: 20px;
+            box-sizing: border-box;
+            z-index: 10;
+        }
+
+        h2 {
+            margin-top: 0;
+            color: #333;
+            font-size: 1.4rem;
+            border-bottom: 2px solid #eee;
+            padding-bottom: 10px;
+        }
+
+        /* Desmos-like Integral Layout Container */
+        .integral-container {
+            display: grid;
+            grid-template-columns: auto 1fr auto;
+            align-items: center;
+            margin: 30px 0;
+            font-family: "Times New Roman", Times, serif;
+        }
+
+        .integral-symbol-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            position: relative;
+            padding-right: 5px;
+        }
+
+        .integral-sign {
+            font-size: 5rem;
+            line-height: 1;
+            color: #333;
+            user-select: none;
+        }
+
+        /* Bound Inputs */
+        .bound-input {
+            width: 50px;
+            padding: 4px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            text-align: center;
+            font-size: 1rem;
+        }
+
+        .upper-bound {
+            position: absolute;
+            top: -15px;
+            left: 25px;
+        }
+
+        .lower-bound {
+            position: absolute;
+            bottom: -10px;
+            left: 15px;
+        }
+
+        /* Function input area */
+        .expression-container {
+            display: flex;
+            align-items: center;
+            font-size: 1.3rem;
+            padding-left: 25px;
+        }
+
+        .function-input {
+            min-width: 140px;
+            padding: 8px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            background: #fafafa;
+        }
+        
+        .variable-d {
+            margin-left: 8px;
+            font-style: italic;
+            font-weight: bold;
+            color: #333;
+        }
+
+        /* Result Panel */
+        .result-panel {
+            background: #eef7ee;
+            border: 1px solid #bbe2bb;
+            border-radius: 6px;
+            padding: 15px;
+            margin-top: auto;
+        }
+
+        .result-label {
+            font-size: 0.9rem;
+            color: #555;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .result-value {
+            font-size: 1.8rem;
+            font-weight: bold;
+            color: #2e7d32;
+            margin-top: 5px;
+            word-break: break-all;
+        }
+
+        .error-message {
+            color: #c62828;
+            font-size: 0.9rem;
+            margin-top: 5px;
+            display: none;
+        }
+
+        /* Graph Display Canvas */
+        #graph-container {
+            flex-grow: 1;
+            position: relative;
+            background: #fff;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        #plot {
+            width: 100%;
+            height: 100%;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="sidebar">
+        <h2>Integration Calculator</h2>
+        <p style="color: #666; font-size: 0.9rem; margin-bottom: 5px;">
+            Modify bounds or expression. Use standard notation (e.g., <code>x^2</code>, <code>sin(x)</code>, <code>e^x</code>).
+        </p>
+
+        <div class="integral-container">
+            <div class="integral-symbol-container">
+                <input type="text" id="upper" class="bound-input upper-bound" value="2" placeholder="b">
+                <span class="integral-sign">∫</span>
+                <input type="text" id="lower" class="bound-input lower-bound" value="0" placeholder="a">
+            </div>
+            <div class="expression-container">
+                <span id="function-mq" class="function-input">x^2</span>
+                <span class="variable-d">dx</span>
+            </div>
+        </div>
+
+        <div class="result-panel">
+            <div class="result-label">Numerical Answer</div>
+            <div id="result" class="result-value">0.0000</div>
+            <div id="error" class="error-message">Invalid expression</div>
+        </div>
+    </div>
+
+    <div id="graph-container">
+        <div id="plot"></div>
+    </div>
+
+    <script>
+        // Initialize MathQuill
+        const MQ = MathQuill.getInterface(2);
+        const functionSpan = document.getElementById('function-mq');
+        
+        let latexMath = 'x^2'; // default fallback
+        let rawExpression = 'x^2';
+
+        // Convert MathQuill math input setup
+        const mathField = MQ.MathField(functionSpan, {
+            spaceBehavesLikeTab: true,
+            handlers: {
+                edit: function() {
+                    latexMath = mathField.latex();
+                    // Convert basic LaTeX formats into Math.js-friendly syntax
+                    rawExpression = latexMath
+                        .replace(/\\left/g, '')
+                        .replace(/\\right/g, '')
+                        .replace(/\\cdot/g, '*')
+                        .replace(/{/g, '(')
+                        .replace(/}/g, ')')
+                        .replace(/\\frac\(([^)]+)\)\(([^)]+)\)/g, '($1)/($2)')
+                        .replace(/\\sin/g, 'sin')
+                        .replace(/\\cos/g, 'cos')
+                        .replace(/\\tan/g, 'tan')
+                        .replace(/\\ln/g, 'log') // Math.js treats log() as natural log
+                        .replace(/e\^/g, 'e^'); 
+                    
+                    calculateAndGraph();
+                }
+            }
+        });
+
+        // Event listeners for numerical text bound changes
+        document.getElementById('lower').addEventListener('input', calculateAndGraph);
+        document.getElementById('upper').addEventListener('input', calculateAndGraph);
+
+        // Core calculation and graph plotting engine
+        function calculateAndGraph() {
+            const lowerInput = document.getElementById('lower').value;
+            const upperInput = document.getElementById('upper').value;
+            const errorDiv = document.getElementById('error');
+            const resultDiv = document.getElementById('result');
+
+            try {
+                // Parse bound limits (allows fractions/constants like pi, 1/2)
+                const a = math.evaluate(lowerInput || '0');
+                const b = math.evaluate(upperInput || '0');
+
+                if (isNaN(a) || isNaN(b)) throw new Error("Invalid bounds");
+
+                // Compile function expression via Math.js
+                const expr = math.compile(rawExpression);
+                
+                // Test calculation to verify variable safety
+                expr.evaluate({ x: a });
+
+                // Perform Numerical Definite Integration using Simpson's Rule
+                const n = 1000; // Intervals (even number)
+                const h = (b - a) / n;
+                let integralSum = expr.evaluate({ x: a }) + expr.evaluate({ x: b });
+
+                for (let i = 1; i < n; i++) {
+                    const x = a + i * h;
+                    if (i % 2 === 0) {
+                        integralSum += 2 * expr.evaluate({ x: x });
+                    } else {
+                        integralSum += 4 * expr.evaluate({ x: x });
+                    }
+                }
+                const result = (h / 3) * integralSum;
+
+                // Update text UI strings
+                errorDiv.style.display = 'none';
+                resultDiv.innerText = isNaN(result) ? "Undefined" : result.toFixed(5);
+
+                // Dynamically Render Graph Layout
+                renderGraph(rawExpression, a, b);
+
+            } catch (err) {
+                // Handle parsing anomalies safely without UI crashing
+                errorDiv.innerText = "Error parsing layout/expression";
+                errorDiv.style.display = 'block';
+                resultDiv.innerText = "----";
+            }
+        }
+
+        function renderGraph(mathJsExpr, a, b) {
+            // Automatically determine dynamic framing configurations
+            const xMin = Math.min(a, b) - 2;
+            const xMax = Math.max(a, b) + 2;
+
+            functionPlot({
+                target: '#plot',
+                width: document.getElementById('graph-container').offsetWidth,
+                height: document.getElementById('graph-container').offsetHeight,
+                grid: true,
+                xAxis: { domain: [xMin, xMax] },
+                yAxis: { domain: [-5, 10] }, // Self adjusting standard window frame fallback
+                data: [
+                    {
+                        // Main plotted equation Line
+                        fn: mathJsExpr,
+                        fnType: 'linear',
+                        graphType: 'polyline',
+                        color: '#2c3e50'
+                    },
+                    {
+                        // Definite Integral Shaded Highlight Bound configuration 
+                        fn: mathJsExpr,
+                        disabled: false,
+                        color: 'rgba(46, 125, 50, 0.25)', // Smooth light green shade tint
+                        closed: true, // forces closing math polygon fill onto y=0 line axis
+                        range: [Math.min(a, b), Math.max(a, b)],
+                        graphType: 'polyline'
+                    }
+                ]
+            });
+        }
+
+        // Initialize display configuration state on window load
+        window.addEventListener('resize', calculateAndGraph);
+        calculateAndGraph();
+    </script>
+</body>
+</html>
